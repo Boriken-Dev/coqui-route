@@ -84,7 +84,8 @@ pub type Attempted<T, N, E> = Result<Served<T, N, E>, Unserved<N, E>>;
 
 /// Decides as [`decide`](crate::decide) does and calls `take` with the route, and with the next one when that answers
 /// [`Failed::Next`], each at most once. `judge` is asked again before each. The memory is lent for each decision and never while
-/// `take` runs, so callers side by side are spread over equals.
+/// `take` runs, so callers side by side are spread over equals. A route that did not serve gives its turn back: the equals behind
+/// a route that is always tried first and always fails still take turns.
 ///
 /// # Errors
 ///
@@ -100,7 +101,9 @@ pub fn attempt<R: Route, J: Judge<R>, T, E>(
     let mut without: Vec<usize> = Vec::new();
     loop {
         let mut decided = None;
+        let mut before = (None, 0);
         memory.keep(&mut |memory| {
+            before = memory.turn(table.name);
             decided = Some(decide_without(table, memory, judge, ask, &without));
         });
         let unserved = |tried, stopped, skipped| Unserved {
@@ -127,6 +130,9 @@ pub fn attempt<R: Route, J: Judge<R>, T, E>(
             Err(Failed::Next(error)) => (error, false),
             Err(Failed::Stop(error)) => (error, true),
         };
+        memory.keep(&mut |memory| {
+            memory.give_back(table.name, &chosen.id, core::mem::take(&mut before));
+        });
         without.push(index);
         tried.push(Tried {
             id: chosen.id,

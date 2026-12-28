@@ -84,6 +84,28 @@ impl Memory {
         held.used.insert(route.into(), at);
     }
 
+    /// Whose turn it was last in `table`, and how often in a row.
+    pub(crate) fn turn(&self, table: &str) -> (Option<String>, u32) {
+        self.pools
+            .get(table)
+            .map_or((None, 0), |held| (held.last.clone(), held.turns))
+    }
+
+    /// Gives back the turn that `route` took when `before` was the turn, unless another was taken since. Its last use stays.
+    pub(crate) fn give_back(&mut self, table: &str, route: &str, before: (Option<String>, u32)) {
+        let Some(held) = self.pools.get_mut(table) else {
+            return;
+        };
+        let taken = if before.0.as_deref() == Some(route) {
+            before.1.saturating_add(1)
+        } else {
+            1
+        };
+        if held.last.as_deref() == Some(route) && held.turns == taken {
+            (held.last, held.turns) = before;
+        }
+    }
+
     /// Notes that `route` of `table` was used again at `at`, which leaves the round-robin cursor where it is.
     pub fn touch(&mut self, table: &str, route: &str, at: i64) {
         self.pools

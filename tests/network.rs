@@ -1,8 +1,9 @@
 //! Routing to a network: the longest prefix, then the metric, and equal paths take turns.
 
+use core::cell::RefCell;
 use core::net::Ipv4Addr;
 
-use coqui_route::{Ask, Memory, Route, Standing, Strategy, Table, decide};
+use coqui_route::{Ask, Failed, Memory, Route, Standing, Strategy, Table, attempt, decide};
 
 struct Path {
     via: &'static str,
@@ -83,4 +84,36 @@ fn the_longest_prefix_wins_then_the_metric_and_equal_paths_share() {
     let none = decide(&table, &mut memory, &judge, &Ask::new(0)).expect_err("nothing leads there");
     assert_eq!(none.skipped[0].reason, No::Down);
     assert_eq!(none.skipped[1].reason, No::Elsewhere);
+}
+
+#[test]
+fn equals_behind_a_route_that_always_fails_take_turns() {
+    let paths = [
+        path("first", [0, 0, 0, 0], 0, 1),
+        path("left", [0, 0, 0, 0], 0, 5),
+        path("right", [0, 0, 0, 0], 0, 5),
+    ];
+    let table = Table::new("main", &paths).strategies(&[Strategy::Priority, Strategy::RoundRobin]);
+    let memory = RefCell::new(Memory::new());
+    let taken: Vec<String> = (0..4)
+        .map(|at| {
+            let judge = leads([198, 51, 100, 1].into());
+            attempt(&table, &memory, &judge, &Ask::new(at), |path| {
+                if path.via == "first" {
+                    Err(Failed::Next("no answer"))
+                } else {
+                    Ok(())
+                }
+            })
+            .expect("one of the equals serves")
+            .chosen
+            .id
+        })
+        .collect();
+    assert_eq!(taken, ["left", "right", "left", "right"]);
+    assert_eq!(
+        memory.borrow().last_used("main", "first"),
+        Some(3),
+        "it was tried"
+    );
 }
